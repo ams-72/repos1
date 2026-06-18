@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🎮 Igra asocijacije</title>
+<style>
+body { font-family: Arial; background:#f0f4f8; text-align:center; }
+.grid { display:grid; grid-template-columns: repeat(4,1fr); gap:10px; max-width:900px; margin:20px auto; }
+.card { background:white; padding:10px; border-radius:12px; box-shadow:0 2px 5px rgba(0,0,0,0.2);} 
+button { width:100%; height:50px; margin:3px 0; font-size:16px; cursor:pointer; }
+input { width:90%; padding:8px; margin-top:5px; color:black; }
+
+#top { margin:10px; font-size:18px; border-radius:10px; padding:10px; }
+.player1-active { background:#dbeafe; }
+.player2-active { background:#fee2e2; }
+
+.modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); justify-content:center; align-items:center; }
+.modal-content { background:white; padding:20px; border-radius:12px; text-align:center; }
+
+.correct { color:green; font-weight:bold; }
+.wrong { color:red; font-weight:bold; }
+
+#leaderboard { max-width:400px; margin:20px auto; background:white; padding:10px; border-radius:12px; }
+#showSolutionsBtn { max-width:300px; margin:10px auto; display:none; }
+</style>
+</head>
+<body>
+
+<h1>🎮 Igra asocijacije za dva igrača</h1>
+<button onclick="openModal()">👤 Unesi igrače</button>
+
+<div id="top" style="display:none;">
+👤 Na potezu: <span id="playerTurn"></span><br>
+⏱ Vrijeme: <span id="time">90</span>s | 
+🔵 <span id="name1"></span>: <span id="score1">0</span> | 
+🔴 <span id="name2"></span>: <span id="score2">0</span>
+</div>
+
+<button onclick="newGame()">🔄 Nova igra</button>
+<div class="grid" id="game"></div>
+
+<h2>KONAČNO RJEŠENJE</h2>
+<input id="finalInput" placeholder="Upiši rješenje" onkeydown="handleFinalEnter(event)">
+<button onclick="checkFinal()">Provjeri</button>
+
+<button id="showSolutionsBtn" onclick="showAllSolutions()">👁 Prikaži rješenja</button>
+
+<div id="leaderboard">
+<h3>🏆 Trenutni rezultat</h3>
+<div id="rankList"></div>
+</div>
+
+<div class="modal" id="modal">
+ <div class="modal-content">
+  <h3>Unesi ime igrača</h3>
+  <input id="modalInput" placeholder="Ime">
+  <br><br>
+  <button onclick="saveName()">Dalje</button>
+ </div>
+</div>
+
+<div class="modal" id="resultModal">
+ <div class="modal-content">
+  <h2 id="resultMessage"></h2>
+  <button onclick="closeResultModal()">OK</button>
+ </div>
+</div>
+
+<script>
+const sets = [
+{A:{clues:["slika","skeniranje","kamera","dokument"],solution:"SKENER"},B:{clues:["tipke","unos","slova","pisanje"],solution:"TIPKOVNICA"},C:{clues:["ekran","prikaz","pikseli","rezolucija"],solution:"MONITOR"},D:{clues:["papir","tinta","ispis","dokument"],solution:"PRINTER"},final:"ULAZNO-IZLAZNE JEDINICE"},
+{A:{clues:["klik","pokazivač","USB","gumbi"],solution:"MIŠ"},B:{clues:["zvuk","slušanje","glazba","uši"],solution:"ZVUČNICI"},C:{clues:["govor","unos glasa","mikrofon","zvuk"],solution:"MIKROFON"},D:{clues:["zaslon","dodir","tablet","telefon"],solution:"DODIRNI ZASLON"},final:"ULAZ I IZLAZ"}
+];
+
+let names=["",""], nameStep=0;
+let current, opened={}, solved={};
+let scores=[0,0];
+let totalScores=[0,0];
+let currentPlayer=0;
+let time=90,timer;
+let gameOver=false;
+let mustOpenAfterFail=false;
+function openModal(){
+ document.getElementById("modal").style.display="flex";
+ document.getElementById("modalInput").value="";
+ setTimeout(()=>document.getElementById("modalInput").focus(),100);
+}
+
+function saveName(){
+ let input=document.getElementById("modalInput");
+ let value=input.value || ("Igrač "+(nameStep+1));
+ names[nameStep]=value;
+ nameStep++;
+ if(nameStep===1){ input.value=""; }
+ else { document.getElementById("modal").style.display="none"; startGame(); }
+}
+
+// ENTER za modale
+document.addEventListener("keydown",e=>{
+ if(document.getElementById("modal").style.display==="flex" && e.key==="Enter") saveName();
+ if(document.getElementById("resultModal").style.display==="flex" && e.key==="Enter") closeResultModal();
+});
+
+function startGame(){
+ document.getElementById("top").style.display="block";
+ document.getElementById("name1").innerText=names[0];
+ document.getElementById("name2").innerText=names[1];
+ newGame();
+}
+
+function updateLeaderboard(){
+ document.getElementById("rankList").innerHTML=`🔵 ${names[0]}: ${totalScores[0]}<br>🔴 ${names[1]}: ${totalScores[1]}`;
+}
+
+function setActiveVisual(){
+ const t=document.getElementById("top");
+ t.classList.remove("player1-active","player2-active");
+ t.classList.add(currentPlayer===0?"player1-active":"player2-active");
+ document.getElementById("playerTurn").innerText=names[currentPlayer];
+}
+
+function showResultModal(msg,cls){
+ const m=document.getElementById("resultModal");
+ const t=document.getElementById("resultMessage");
+ t.innerText=msg;
+ t.className=cls;
+ m.style.display="flex";
+}
+
+function closeResultModal(){ document.getElementById("resultModal").style.display="none"; }
+function switchPlayer(){ currentPlayer=1-currentPlayer; setActiveVisual(); }
+
+function render(){
+ const g=document.getElementById("game"); g.innerHTML="";
+ ["A","B","C","D"].forEach(col=>{
+  let d=document.createElement("div"); d.className="card";
+  d.innerHTML=`<h3>${col}</h3>`;
+
+  current[col].clues.forEach((c,i)=>{
+    let b=document.createElement("button");
+    b.innerText=(opened[col+i]||solved[col])?c:"?";
+    b.onclick=()=>{
+      if(gameOver) return;
+      opened[col+i]=true;
+      scores[currentPlayer]-=1;
+      mustOpenAfterFail=false;
+      render(); update();
+    };
+    if(gameOver) b.disabled=true;
+    d.appendChild(b);
+  });
+
+  if(!solved[col]){
+    let inp=document.createElement("input");
+    inp.placeholder="Rješenje";
+    if(gameOver) inp.disabled=true;
+
+
+    // BLOKADA čim počne tipkati
+    inp.addEventListener("input",()=>{
+      if(mustOpenAfterFail && !gameOver){
+        showResultModal('Najprije otvori jedno polje!','wrong');
+        inp.value="";
+      }
+    });
+
+
+    inp.onkeydown=e=>{
+      if(e.key==='Enter'){
+        if(gameOver) return;
+        if(mustOpenAfterFail){
+          showResultModal('Najprije otvori jedno polje!','wrong');
+          return;
+        }
+        if(inp.value.toUpperCase()===current[col].solution){
+          solved[col]=true;
+          scores[currentPlayer]+=10;
+        } else {
+          switchPlayer();
+          mustOpenAfterFail=true;
+        }
+        render(); update();
+      }
+    };
+    d.appendChild(inp);
+  } else d.innerHTML+=`<b class='correct'>${current[col].solution}</b>`;
+
+  g.appendChild(d);
+ });
+}
+
+function checkFinal(){
+ if(gameOver) return;
+ let input=document.getElementById("finalInput");
+ let v=input.value.trim().toUpperCase();
+ if(v===""){
+  showResultModal('Upiši rješenje!','wrong');
+  return;
+ }
+
+
+ if(v===current.final){
+  scores[currentPlayer]+=20;
+  totalScores[0]+=scores[0]; totalScores[1]+=scores[1];
+  input.value=current.final;
+  input.disabled=true;
+  input.classList.add('correct');
+  showResultModal("✅ Točno! Pobjeda: "+names[currentPlayer],'correct');
+  clearInterval(timer);
+  gameOver=true;
+  document.getElementById("showSolutionsBtn").style.display="block";
+  updateLeaderboard();
+ } else {
+  input.value="";
+  showResultModal("❌ Netočno!",'wrong');
+  switchPlayer();
+  mustOpenAfterFail=true;
+ }
+ update();
+}
+
+function handleFinalEnter(e){ if(e.key==='Enter') checkFinal(); }
+
+function update(){
+ document.getElementById("score1").innerText=scores[0];
+ document.getElementById("score2").innerText=scores[1];
+ document.getElementById("time").innerText=time;
+}
+
+function startTimer(){
+ timer=setInterval(()=>{
+  time--; update();
+  if(time<=0){
+    clearInterval(timer);
+    totalScores[0]+=scores[0]; totalScores[1]+=scores[1];
+    showResultModal("⏰ Kraj igre!",'wrong');
+    gameOver=true;
+    document.getElementById("finalInput").disabled=true;
+    document.getElementById("showSolutionsBtn").style.display="block";
+    render();
+    updateLeaderboard();
+  }
+ },1000);
+}
+
+function showAllSolutions(){
+ solved={A:true,B:true,C:true,D:true};
+ document.getElementById("finalInput").value=current.final;
+ document.getElementById("finalInput").classList.add('correct');
+ document.getElementById("finalInput").disabled=true;
+ render();
+}
+
+function newGame(){
+ current=sets[Math.floor(Math.random()*sets.length)];
+ opened={}; solved={}; scores=[0,0]; currentPlayer=0; time=90;
+ gameOver=false; mustOpenAfterFail=false;
+ document.getElementById("finalInput").value="";
+ document.getElementById("finalInput").disabled=false;
+ document.getElementById("finalInput").classList.remove('correct');
+ document.getElementById("showSolutionsBtn").style.display="none";
+ clearInterval(timer); startTimer(); render(); update(); setActiveVisual(); updateLeaderboard();
+}
+</script>
+</body>
+</html>
